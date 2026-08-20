@@ -4,6 +4,23 @@
   "private": true,
   "description": "Learning project: payment-grade, Redis-backed rate limiting architecture.",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amirge118/rary.git"
+  },
+  "keywords": [
+    "redis",
+    "rate-limiting",
+    "gcra",
+    "token-bucket",
+    "idempotency",
+    "fastify",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "demo:rate-limit": "tsx src/demo.ts",
     "demo:idempotency": "tsx src/idempotency/demo.ts",

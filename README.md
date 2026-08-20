@@ -1,11 +1,29 @@
 # RateGuard
 
+[![CI](https://github.com/amirge118/rary/actions/workflows/ci.yml/badge.svg)](https://github.com/amirge118/rary/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue)](tsconfig.json)
+[![Tests](https://img.shields.io/badge/tests-real%20Redis-red)](vitest.config.ts)
+
 A hands-on backend-engineering project: rate limiting, built the way a payment company would build
 it — not a "good enough" approximation, but **atomic**, **precise**, distributed state on Redis.
 
 This is a learning project, built incrementally, phase by phase. Each phase is implemented,
 verified, and documented before the next one starts — see [`docs/adr/`](docs/adr) for the reasoning
 behind every non-obvious decision.
+
+## Table of Contents
+
+- [Design principles](#design-principles)
+- [Architecture](#architecture)
+- [Roadmap](#roadmap)
+- [Project layout](#project-layout)
+- [Running it](#running-it)
+- [Architecture Decision Records](#architecture-decision-records)
+- [Why tests run against real Redis, not a mock](#why-tests-run-against-real-redis-not-a-mock)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Design principles
 
@@ -19,6 +37,35 @@ behind every non-obvious decision.
   Redis is unreachable, some routes refuse the request (a payment charge); others deliberately let
   it through, visibly flagged as degraded (login rate limiting, where availability wins). Idempotency
   never gets the fail-open option, on any route — see [ADR 0006](docs/adr/0006-resilience.md).
+
+## Architecture
+
+Request flow through the gateway, from the rate-limit gate to the metrics that watch it:
+
+```mermaid
+flowchart TB
+    Client([Client])
+    Hook["Rate-limit hook (onRequest)"]
+    Idem["Idempotency wrapper"]
+    Handler["Route handler"]
+    Breaker{{"Shared circuit breaker"}}
+    Redis[(Redis)]
+    Prom["Prometheus (scrapes /metrics)"]
+    Grafana["Grafana dashboard"]
+
+    Client --> Hook
+    Hook --> Idem
+    Idem --> Handler
+    Handler --> Breaker
+    Breaker --> Redis
+    Handler -. metrics .-> Prom
+    Prom --> Grafana
+```
+
+Every Redis-touching call — both limiters and the idempotency store — goes through the same shared
+circuit breaker, so a Redis outage is handled once, consistently, not re-implemented per call site.
+`/login` and `/charges` route through different rate-limit dimensions and different fail-open/
+fail-closed policies (see [Design principles](#design-principles)), but the same request shape.
 
 ## Roadmap
 
@@ -124,6 +171,23 @@ npm run test:redis-cell                           # proves it's behaviorally equ
 npm run benchmark:gcra-vs-redis-cell               # then compares actual latency/throughput
 ```
 
+## Architecture Decision Records
+
+Every non-obvious decision in this project is recorded as an ADR — see [`docs/adr/`](docs/adr) for
+the full reasoning behind each.
+
+| # | Title | Status |
+|---|---|---|
+| [0001](docs/adr/0001-atomic-sliding-window-rate-limiter.md) | Atomic sliding-window rate limiting via a Redis Lua script | Accepted |
+| [0002](docs/adr/0002-idempotency-keys.md) | Idempotency keys via an atomic claim-then-complete record | Accepted |
+| [0003](docs/adr/0003-gcra-token-bucket.md) | GCRA as the token-bucket implementation | Accepted |
+| [0004](docs/adr/0004-gateway-layer.md) | Gateway layer: hooks for rate limiting, a wrapper for idempotency | Accepted |
+| [0005](docs/adr/0005-multi-dimensional-weighted-limits.md) | Multi-dimensional, weighted-cost rate limiting | Accepted |
+| [0006](docs/adr/0006-resilience.md) | Resilience: circuit breaker, and fail-open vs. fail-closed per route | Accepted |
+| [0007](docs/adr/0007-observability.md) | Observability: Prometheus metrics, structured logs, Grafana | Accepted |
+| [0008](docs/adr/0008-load-and-concurrency-testing.md) | Load and concurrency testing under real HTTP, with k6 | Accepted |
+| [0009](docs/adr/0009-redis-cell-benchmark.md) | redis-cell: a real comparison, not an assumption | Accepted |
+
 ## Why tests run against real Redis, not a mock
 
 The whole point of this limiter is that Redis's atomic script execution is what makes it correct
@@ -133,3 +197,12 @@ logical DB (`src/testUtils/testRedis.ts`), flushed exactly once per test run via
 `globalSetup` (not per test file — see `testUtils/globalSetup.ts` for why that distinction actually
 matters), so test data never lingers in the DB the demo scripts (and RedisInsight) actually show
 you.
+
+## Contributing
+
+This is primarily a solo learning project, but see [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+run the test suite locally and the ADR process for documenting non-obvious decisions.
+
+## License
+
+[MIT](LICENSE)
