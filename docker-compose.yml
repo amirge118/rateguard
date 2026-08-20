@@ -1,0 +1,94 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: rateguard-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  # Official Redis GUI: browse keys (including sorted sets and JSON values),
+  # run ad-hoc commands, and watch traffic — purely a local dev convenience,
+  # not part of the application itself. http://localhost:5540 once it's up.
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: rateguard-redisinsight
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "5540:5540"
+    volumes:
+      - redisinsight-data:/data
+
+  # Scrapes GET /metrics off the gateway. The gateway runs on the HOST
+  # (`npm run gateway`), not in this compose file, so the scrape target is
+  # `host.docker.internal` -- Docker Desktop's DNS name for "the machine
+  # running Docker" -- not `localhost` (which inside this container means
+  # the container itself) and not a service name (there's no gateway
+  # service here to resolve).
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: rateguard-prometheus
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9091:9090"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: rateguard-grafana
+    depends_on:
+      - prometheus
+    ports:
+      - "3001:3000"
+    environment:
+      # Local learning project: skip the login screen. A real deployment
+      # would never do this.
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_AUTH_DISABLE_LOGIN_FORM=true
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+  # A SECOND, separate Redis instance with the redis-cell module loaded
+  # (CL.THROTTLE — a native Rust implementation of GCRA), used only to
+  # benchmark against our hand-rolled Lua GcraLimiter (ADR 0009). Kept
+  # entirely separate from the main `redis` service (stock redis:7-alpine)
+  # so the benchmark compares apples to apples, with neither implementation
+  # contending with the other's traffic on the same instance. `tools`
+  # profile: opt-in only, like k6.
+  redis-cell:
+    build: ./redis-cell
+    container_name: rateguard-redis-cell
+    profiles: ["tools"]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  # A one-shot load-test RUNNER, not a long-running service -- the
+  # `tools` profile keeps it out of plain `docker compose up`/`up -d`.
+  # Invoke explicitly: `docker compose run --rm k6 run /scripts/<file>.js`.
+  # Targets host.docker.internal, same reasoning as prometheus above: the
+  # gateway under test runs on the host (`npm run gateway`), not here.
+  k6:
+    image: grafana/k6:latest
+    container_name: rateguard-k6
+    profiles: ["tools"]
+    volumes:
+      - ./k6:/scripts:ro
+
+volumes:
+  redisinsight-data:
+  prometheus-data:
+  grafana-data:
