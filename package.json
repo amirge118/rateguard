@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/amirge118/rary.git"
+    "url": "git+https://github.com/amirge118/rateguard.git"
   },
   "keywords": [
     "redis",
